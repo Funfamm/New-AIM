@@ -6,6 +6,10 @@
  *   1. Emails the booking to the studio inbox (CONTACT_FORM type).
  *   2. If the client gave an email, sends them a confirmation (we reply within 24 hours).
  *
+ * Both emails use the AIM Studio email design (light card + logo signature, the
+ * same signature as mail sent from the studio inbox), not the dark account-email
+ * shell: booking clients have no account on the site.
+ *
  * Abuse limits: honeypot field, per-IP / per-phone / per-recipient rate limits,
  * strict field lengths, HTML-escaped output. Nothing is stored in the database.
  * The client also texts or WhatsApps the booking to us from their own phone,
@@ -14,7 +18,6 @@
 
 import { NextResponse } from "next/server";
 import { sendEmail } from "@/lib/email";
-import { premiumTransactionalEmail } from "@/lib/email-base";
 import { rateLimit } from "@/lib/rate-limit";
 import { getClientIpHash } from "@/lib/request-ip";
 
@@ -24,6 +27,8 @@ export const dynamic = "force-dynamic";
 const STUDIO_INBOX = "aimstudio@impactaistudio.com";
 const DEPOSIT_LINK = "https://square.link/u/028YjM7X";
 const HOUR = 60 * 60 * 1000;
+const SITE = "https://impactaistudio.com";
+const LOGO_URL = `${SITE}/brand/aim-studio-signature.png`;
 
 const ALLOWED_ORIGINS = new Set([
   "https://impactaistudio.com",
@@ -61,8 +66,49 @@ function esc(s: string): string {
 
 function row(k: string, v: string): string {
   if (!v) return "";
-  return `<tr><td style="padding:6px 14px 6px 0;color:#6b7280;font-size:14px;vertical-align:top;white-space:nowrap">${esc(k)}</td>`
-    + `<td style="padding:6px 0;font-size:14px">${esc(v).replace(/\n/g, "<br>")}</td></tr>`;
+  return `<tr><td style="padding:6px 16px 6px 0;color:#6A6553;font-size:14px;line-height:20px;vertical-align:top;white-space:nowrap">${esc(k)}</td>`
+    + `<td style="padding:6px 0;color:#1E2419;font-size:14px;line-height:20px;vertical-align:top">${esc(v).replace(/\n/g, "<br>")}</td></tr>`;
+}
+
+// The AIM Studio signature: logo, gold rule, contact lines. Mirrors the Outlook
+// signature on the studio inbox so site mail and hand-written mail look the same.
+const SIGNATURE =
+  `<table cellpadding="0" cellspacing="0" border="0" role="presentation" style="border-collapse:collapse;margin-top:28px;font-family:Arial,Helvetica,sans-serif">`
+  + `<tr><td style="padding:0 12px 0 0;vertical-align:middle">`
+  + `<a href="${SITE}" style="text-decoration:none"><img src="${LOGO_URL}" width="72" height="72" alt="AIM Studio" style="display:block;border:0;width:72px;height:72px"></a></td>`
+  + `<td style="border-left:3px solid #C9A227;padding:2px 0 2px 12px;vertical-align:middle">`
+  + `<div style="font-size:17px;line-height:22px;font-weight:bold;color:#1E2419">AIM Studio</div>`
+  + `<div style="font-size:12px;line-height:18px;color:#6A6553">Photo&nbsp;&middot;&nbsp;Video&nbsp;&middot;&nbsp;Films</div>`
+  + `<div style="font-size:13px;line-height:20px;padding-top:6px">`
+  + `<a href="mailto:${STUDIO_INBOX}" style="color:#1E2419;text-decoration:none">${STUDIO_INBOX}</a></div>`
+  + `<div style="font-size:13px;line-height:20px"><a href="tel:+18484665005" style="color:#1E2419;text-decoration:none">848-466-5005</a></div>`
+  + `<div style="font-size:13px;line-height:20px"><a href="${SITE}" style="color:#9A7300;text-decoration:none;font-weight:bold">impactaistudio.com</a></div>`
+  + `</td></tr></table>`;
+
+/** Light card on a warm page, body text in the studio's ink colour, signature last. */
+function bookingEmail(title: string, bodyHtml: string): string {
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="supported-color-schemes" content="light">
+  <title>${esc(title)}</title>
+</head>
+<body style="margin:0;padding:0;background:#f1efe9;font-family:Arial,Helvetica,sans-serif;color:#1E2419;">
+  <table width="100%" cellpadding="0" cellspacing="0" border="0" role="presentation" style="background:#f1efe9;">
+    <tr><td align="center" style="padding:24px 12px;">
+      <table width="100%" cellpadding="0" cellspacing="0" border="0" role="presentation" style="max-width:600px;background:#ffffff;border-radius:12px;">
+        <tr><td style="padding:26px 20px 28px;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:25px;color:#1E2419;">
+          ${bodyHtml}
+          ${SIGNATURE}
+        </td></tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>`;
 }
 
 const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,100}\.[a-z]{2,}$/i;
@@ -99,7 +145,7 @@ export async function POST(req: Request) {
   if (!rlIp.allowed || !rlPhone.allowed) return reply({ error: "Too many bookings. Please text us instead." }, 429);
 
   const details =
-    `<table cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse">`
+    `<table cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;font-family:Arial,Helvetica,sans-serif">`
     + row("Name", f.name) + row("Phone", f.phone)
     + row("Email", email || "None given: contact by phone")
     + row("Reach them by", reach) + row("Date", f.date) + row("Location", f.addr)
@@ -112,11 +158,12 @@ export async function POST(req: Request) {
     await sendEmail({
       to: STUDIO_INBOX,
       subject: `[Booking] ${f.name}, ${f.date}`,
-      html: premiumTransactionalEmail({
-        label: "Photo shoot booking",
-        title: `New booking from ${f.name}`,
-        bodyHtml: `<p style="margin:0 0 16px">From the price page on impactaistudio.com. Reply within 24 hours.</p>${details}`,
-      }),
+      html: bookingEmail(
+        `New booking from ${f.name}`,
+        `<h1 style="margin:0 0 4px;font-size:24px;line-height:30px;color:#1E2419">New booking</h1>`
+        + `<p style="margin:0 0 16px;font-size:14px;line-height:21px;color:#6A6553">From the price page on impactaistudio.com. Reply within 24 hours.</p>`
+        + details,
+      ),
       type: "CONTACT_FORM",
       metadata: { source: "photo-booking", date: f.date, reach },
     });
@@ -129,7 +176,7 @@ export async function POST(req: Request) {
   if (email && rateLimit(`photo-booking-to:${email}`, 3, HOUR).allowed) {
     const first = esc(f.name.split(/\s+/)[0] ?? "");
     const clientDetails =
-      `<table cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse">`
+      `<table cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;font-family:Arial,Helvetica,sans-serif">`
       + row("Date", f.date) + row("Location", f.addr)
       + row("Estimate", f.total + (f.meta ? ` (${f.meta})` : "")) + row("Deposit (30%)", f.deposit)
       + row("Shoot", f.lines) + row("Notes", f.note) + row("We will reach you by", `${reach} at ${f.phone}`)
@@ -138,16 +185,15 @@ export async function POST(req: Request) {
       await sendEmail({
         to: email,
         subject: "We got your booking · AIM Studio",
-        html: premiumTransactionalEmail({
-          label: "Booking received",
-          title: `Thank you, ${f.name.split(/\s+/)[0] ?? ""}`,
-          bodyHtml:
-            `<p style="margin:0 0 16px">Hi ${first}, thank you for booking with AIM Studio. We've received your request and <strong>we'll reply within 24 hours</strong> to confirm your date.</p>`
-            + clientDetails
-            + `<p style="margin:20px 0 12px">Want to hold your date now? Pay the 30% deposit${f.deposit ? ` (${esc(f.deposit)})` : ""}:</p>`
-            + `<p style="margin:0 0 20px"><a href="${DEPOSIT_LINK}" style="display:inline-block;background:#ffffff;color:#0b0b0f;text-decoration:none;font-weight:700;padding:12px 22px;border-radius:99px">Pay deposit online</a></p>`
-            + `<p style="margin:0;font-size:13px;color:#9ca3af">Other ways to pay: <a href="https://impactaistudio.com/photo-shoots#pay" style="color:#e8c97e">impactaistudio.com/photo-shoots</a>. Questions? Reply to this email or text 848-466-5005.</p>`,
-        }),
+        html: bookingEmail(
+          "We got your booking",
+          `<p style="margin:0 0 14px">Hi ${first},</p>`
+          + `<p style="margin:0 0 18px">Thank you for booking with AIM Studio. We've received your request and <strong>we'll reply within 24 hours</strong> to confirm your date.</p>`
+          + clientDetails
+          + `<p style="margin:22px 0 14px">Want to hold your date now? Pay the 30% deposit${f.deposit ? ` (${esc(f.deposit)})` : ""}:</p>`
+          + `<p style="margin:0 0 18px"><a href="${DEPOSIT_LINK}" style="display:inline-block;background:#1E2419;color:#ffffff;text-decoration:none;font-size:16px;font-weight:bold;padding:13px 24px;border-radius:99px">Pay deposit online</a></p>`
+          + `<p style="margin:0;font-size:13px;line-height:20px;color:#6A6553">Other ways to pay: <a href="${SITE}/photo-shoots#pay" style="color:#9A7300">impactaistudio.com/photo-shoots</a>. Questions? Just reply to this email or text 848-466-5005.</p>`,
+        ),
         type: "ACCOUNT",
         metadata: { source: "photo-booking-confirmation" },
       });
