@@ -48,6 +48,7 @@
   },
   "overrides": {
     "sharp": "^0.35.5",
-    "deepmerge-ts": "^8.0.0"
+    "deepmerge-ts": "^8.0.0",
+    "effect": "^3.22.1"
   }
 }
