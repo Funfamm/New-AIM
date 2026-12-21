@@ -98,6 +98,10 @@ _Nothing currently in progress._
 
 ---
 
+## Photo-shoot booking emails: `POST /api/photo-booking` — 2026-12-21
+
+The static price page (`/photo-shoots/estimate`, served by aim-studio-front via Project Routes) had no email: bookings only went to WhatsApp. New public route `app/api/photo-booking/route.ts` reuses `sendEmail` (Graph) + `premiumTransactionalEmail`: booking to aimstudio@ (`CONTACT_FORM`), and a confirmation to the client when they give an email (`ACCOUNT`, "we'll reply within 24 hours" + Square deposit link). Honeypot, rate limits (5/hr per IP, 3/hr per phone, 3/hr per recipient), field length caps, HTML-escaped, explicit CORS origins, nothing stored. `tsc` + lint clean.
+
 ## Admin dashboard resilience + env save never landed — 2026-07-23
 
 A `work.count()` pool timeout (**still printing "connection limit: 5"**) crashed `GET /admin` for the admin. Two findings:
